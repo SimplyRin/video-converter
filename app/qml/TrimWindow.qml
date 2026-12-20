@@ -9,11 +9,11 @@ ApplicationWindow {
     id: trimWindow
 
     width: 681
-    height: 680
+    height: 820
     minimumWidth: 681
     maximumWidth: 681
-    minimumHeight: 680
-    maximumHeight: 680
+    minimumHeight: 820
+    maximumHeight: 820
     visible: false
     modality: Qt.ApplicationModal
     flags: Qt.Dialog
@@ -90,7 +90,23 @@ ApplicationWindow {
         }
     }
 
+    property var codecChoices: []
+
+    function refreshCodecChoices() {
+        codecChoices = backend.videoCodecChoices()
+        let index = 0
+        for (let i = 0; i < codecChoices.length; ++i) {
+            if (codecChoices[i].value === backend.videoCodec)
+                index = i
+        }
+        codecBox.currentIndex = index
+        // A saved codec this FFmpeg cannot encode falls back to the first one.
+        if (codecChoices.length > 0 && codecChoices[index].value !== backend.videoCodec)
+            backend.videoCodec = codecChoices[index].value
+    }
+
     function openVideo(url, targetSize) {
+        refreshCodecChoices()
         targetSizeMiB = targetSize
         startPosition = -1
         endPosition = -1
@@ -507,6 +523,113 @@ ApplicationWindow {
             color: trimWindow.palette.window.hslLightness < 0.5 ? "#ff8a8a" : "#b00020"
             wrapMode: Text.WordWrap
             visible: text.length > 0
+        }
+
+        GroupBox {
+            Layout.fillWidth: true
+            title: "出力設定"
+
+            GridLayout {
+                anchors.fill: parent
+                columns: 2
+                columnSpacing: 12
+                rowSpacing: 8
+
+                Label { text: "コーデック:" }
+                ComboBox {
+                    id: codecBox
+                    Layout.fillWidth: true
+                    model: trimWindow.codecChoices
+                    textRole: "text"
+                    valueRole: "value"
+                    onActivated: backend.videoCodec = currentValue
+                }
+
+                Label { text: "変換方法:" }
+                ComboBox {
+                    id: rateModeBox
+                    Layout.fillWidth: true
+                    textRole: "text"
+                    valueRole: "value"
+                    model: [
+                        { value: "size", text: "ファイルサイズを指定" },
+                        { value: "quality", text: "画質を指定 (サイズは映像次第)" },
+                        { value: "bitrate", text: "映像ビットレートを指定" }
+                    ]
+                    currentIndex: Math.max(0, ["size", "quality", "bitrate"].indexOf(backend.rateMode))
+                    onActivated: backend.rateMode = currentValue
+                }
+
+                Label {
+                    text: "目標サイズ:"
+                    visible: backend.rateMode === "size"
+                }
+                RowLayout {
+                    visible: backend.rateMode === "size"
+                    spacing: 6
+                    SpinBox {
+                        from: 1
+                        to: 4096
+                        editable: true
+                        value: trimWindow.targetSizeMiB
+                        onValueModified: trimWindow.targetSizeMiB = value
+                    }
+                    Label { text: "MB" }
+                }
+
+                Label {
+                    text: "画質:"
+                    visible: backend.rateMode === "quality"
+                }
+                RowLayout {
+                    visible: backend.rateMode === "quality"
+                    spacing: 8
+                    Slider {
+                        id: qualitySlider
+                        Layout.fillWidth: true
+                        from: 0
+                        to: 100
+                        stepSize: 1
+                        value: backend.videoQuality
+                        onMoved: backend.videoQuality = Math.round(value)
+                    }
+                    Label {
+                        Layout.preferredWidth: 130
+                        text: Math.round(qualitySlider.value) + " (CRF "
+                              + backend.qualityToCrf(backend.videoCodec, Math.round(qualitySlider.value)) + ")"
+                    }
+                }
+
+                Label {
+                    text: "映像ビットレート:"
+                    visible: backend.rateMode === "bitrate"
+                }
+                RowLayout {
+                    visible: backend.rateMode === "bitrate"
+                    spacing: 6
+                    SpinBox {
+                        from: 100
+                        to: 200000
+                        stepSize: 100
+                        editable: true
+                        value: backend.customVideoBitrateKbps
+                        onValueModified: backend.customVideoBitrateKbps = value
+                    }
+                    Label { text: "kbps" }
+                }
+            }
+        }
+
+        Label {
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            font.pixelSize: 11
+            opacity: 0.75
+            text: backend.rateMode === "quality"
+                  ? "画質を一定に保って変換します。数値が大きいほど高画質で、ファイルサイズは動画の内容によって変わります。"
+                  : backend.rateMode === "bitrate"
+                    ? "映像を指定のビットレートで変換します。ファイルサイズは (映像 + 音声ビットレート) × 再生時間が目安です。"
+                    : "目標のファイルサイズに収まるよう、映像ビットレートを自動で決めます。"
         }
 
         CheckBox {

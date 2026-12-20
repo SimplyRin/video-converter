@@ -45,6 +45,51 @@ constexpr int fallbackTargetSizeMiB = 10;
 constexpr int maximumTargetSizeMiB = 4096;
 constexpr int minimumVideoBitrateKbps = 50;
 constexpr double containerSafetyFactor = 0.97;
+constexpr int minimumCustomBitrateKbps = 100;
+constexpr int maximumCustomBitrateKbps = 200000;
+constexpr int defaultVideoQuality = 65;
+
+struct CodecInfo {
+    const char *id;
+    const char *label;
+    const char *cpuEncoder;
+    // Prefix of the hardware encoder names (<prefix>_nvenc and so on).
+    const char *hardwarePrefix;
+    // CRF at quality 100 (best) and at quality 0 (worst).
+    int bestCrf;
+    int worstCrf;
+};
+
+constexpr CodecInfo codecTable[] = {
+    {"h264", "H.264 (互換性が高い)", "libx264", "h264", 14, 40},
+    {"hevc", "H.265 / HEVC (高圧縮)", "libx265", "hevc", 18, 45},
+    {"av1", "AV1 (最高圧縮・低速)", "libsvtav1", "av1", 20, 55},
+    {"vp9", "VP9", "libvpx-vp9", "", 18, 58},
+};
+
+const CodecInfo *findCodec(const QString &id)
+{
+    for (const CodecInfo &info : codecTable) {
+        if (id == QLatin1String(info.id)) {
+            return &info;
+        }
+    }
+    return nullptr;
+}
+
+QString hardwareEncoderLabel(const QString &encoder)
+{
+    if (encoder.endsWith(QStringLiteral("_nvenc"))) {
+        return QStringLiteral("NVIDIA GPU");
+    }
+    if (encoder.endsWith(QStringLiteral("_qsv"))) {
+        return QStringLiteral("Intel GPU");
+    }
+    if (encoder.endsWith(QStringLiteral("_amf"))) {
+        return QStringLiteral("AMD GPU");
+    }
+    return QStringLiteral("Apple VideoToolbox");
+}
 constexpr double minimumAudioGainDb = -30.0;
 constexpr double maximumAudioGainDb = 30.0;
 constexpr double minimumAudioLevelDb = -60.0;
@@ -169,6 +214,24 @@ AppController::AppController(QObject *parent)
         settings.value(QStringLiteral("encoding/audioBitrateKbps"),
                        defaultAudioBitrateKbps).toInt(),
         minimumAudioBitrateKbps, maximumAudioBitrateKbps);
+
+    m_videoCodec = settings.value(QStringLiteral("encoding/videoCodec"),
+                                  QStringLiteral("h264")).toString();
+    if (findCodec(m_videoCodec) == nullptr) {
+        m_videoCodec = QStringLiteral("h264");
+    }
+    m_rateMode = settings.value(QStringLiteral("encoding/rateMode"),
+                                QStringLiteral("size")).toString();
+    if (m_rateMode != QStringLiteral("size") && m_rateMode != QStringLiteral("quality")
+        && m_rateMode != QStringLiteral("bitrate")) {
+        m_rateMode = QStringLiteral("size");
+    }
+    m_videoQuality = std::clamp(
+        settings.value(QStringLiteral("encoding/videoQuality"), defaultVideoQuality).toInt(),
+        0, 100);
+    m_customVideoBitrateKbps = std::clamp(
+        settings.value(QStringLiteral("encoding/customVideoBitrateKbps"), 4000).toInt(),
+        minimumCustomBitrateKbps, maximumCustomBitrateKbps);
 
     m_waveformProcess.setProcessChannelMode(QProcess::SeparateChannels);
     connect(&m_waveformProcess, &QProcess::readyReadStandardOutput,
@@ -734,6 +797,107 @@ void AppController::setAudioBitrateKbps(int bitrateKbps)
     emit encodingSettingsChanged();
 }
 
+QString AppController::videoCodec() const
+{
+    return m_videoCodec;
+}
+
+QString AppController::rateMode() const
+{
+    return m_rateMode;
+}
+
+int AppController::videoQuality() const
+{
+    return m_videoQuality;
+}
+
+int AppController::customVideoBitrateKbps() const
+{
+    return m_customVideoBitrateKbps;
+}
+
+void AppController::setVideoCodec(const QString &codec)
+{
+    if (findCodec(codec) == nullptr || m_videoCodec == codec) {
+        return;
+    }
+    m_videoCodec = codec;
+    QSettings settings;
+    settings.setValue(QStringLiteral("encoding/videoCodec"), codec);
+    emit encodingSettingsChanged();
+}
+
+void AppController::setRateMode(const QString &mode)
+{
+    if ((mode != QStringLiteral("size") && mode != QStringLiteral("quality")
+         && mode != QStringLiteral("bitrate"))
+        || m_rateMode == mode) {
+        return;
+    }
+    m_rateMode = mode;
+    QSettings settings;
+    settings.setValue(QStringLiteral("encoding/rateMode"), mode);
+    emit encodingSettingsChanged();
+}
+
+void AppController::setVideoQuality(int quality)
+{
+    const int adjusted = std::clamp(quality, 0, 100);
+    if (m_videoQuality == adjusted) {
+        return;
+    }
+    m_videoQuality = adjusted;
+    QSettings settings;
+    settings.setValue(QStringLiteral("encoding/videoQuality"), adjusted);
+    emit encodingSettingsChanged();
+}
+
+void AppController::setCustomVideoBitrateKbps(int bitrateKbps)
+{
+    const int adjusted = std::clamp(bitrateKbps, minimumCustomBitrateKbps,
+                                    maximumCustomBitrateKbps);
+    if (m_customVideoBitrateKbps == adjusted) {
+        return;
+    }
+    m_customVideoBitrateKbps = adjusted;
+    QSettings settings;
+    settings.setValue(QStringLiteral("encoding/customVideoBitrateKbps"), adjusted);
+    emit encodingSettingsChanged();
+}
+
+int AppController::qualityToCrf(const QString &codec, int quality) const
+{
+    const CodecInfo *info = findCodec(codec);
+    if (info == nullptr) {
+        info = &codecTable[0];
+    }
+    const double ratio = std::clamp(quality, 0, 100) / 100.0;
+    return qRound(info->worstCrf + (info->bestCrf - info->worstCrf) * ratio);
+}
+
+QVariantList AppController::videoCodecChoices()
+{
+    locateTools();
+    const QStringList encoders = ffmpegEncoderNames();
+    QVariantList choices;
+    for (const CodecInfo &info : codecTable) {
+        bool usable = encoders.contains(QLatin1String(info.cpuEncoder));
+        if (!usable) {
+            usable = !availableHardwareEncoders(QLatin1String(info.id)).isEmpty();
+        }
+        if (usable) {
+            choices.append(QVariantMap{{QStringLiteral("value"), QLatin1String(info.id)},
+                                       {QStringLiteral("text"), QString::fromUtf8(info.label)}});
+        }
+    }
+    if (choices.isEmpty()) {
+        choices.append(QVariantMap{{QStringLiteral("value"), QStringLiteral("h264")},
+                                   {QStringLiteral("text"), QString::fromUtf8(codecTable[0].label)}});
+    }
+    return choices;
+}
+
 bool AppController::audioMeteringAvailable() const
 {
     return m_audioMeteringAvailable;
@@ -1103,7 +1267,7 @@ void AppController::encode(int targetSizeMiB,
              QStringLiteral("出力できる動画トラックを取得できませんでした。"));
         return;
     }
-    if (targetSizeMiB <= 0) {
+    if (m_rateMode == QStringLiteral("size") && targetSizeMiB <= 0) {
         fail(QStringLiteral("構文エラー"), QStringLiteral("目標ファイルサイズには 1 以上の整数を入力してください。"));
         return;
     }
@@ -1738,6 +1902,7 @@ void AppController::startEncoding(int targetSizeMiB,
                                   qint64 durationMs,
                                   bool preferHardwareEncoder)
 {
+    const bool sizeMode = m_rateMode == QStringLiteral("size");
     const double durationSeconds = static_cast<double>(durationMs) / 1000.0;
     const double targetBits = static_cast<double>(targetSizeMiB) * 1'000'000.0 * 8.0;
     const int totalBitrateKbps = static_cast<int>(std::floor(
@@ -1747,9 +1912,14 @@ void AppController::startEncoding(int targetSizeMiB,
         : m_audioBitrateKbps;
     // Video gets whatever the size budget leaves after audio, so a higher
     // audio bitrate is paid for out of the video bitrate.
-    const int videoBitrateKbps = totalBitrateKbps - outputAudioBitrateKbps;
+    int videoBitrateKbps = totalBitrateKbps - outputAudioBitrateKbps;
+    if (m_rateMode == QStringLiteral("bitrate")) {
+        videoBitrateKbps = m_customVideoBitrateKbps;
+    } else if (m_rateMode == QStringLiteral("quality")) {
+        videoBitrateKbps = 0;
+    }
 
-    if (videoBitrateKbps < minimumVideoBitrateKbps) {
+    if (sizeMode && videoBitrateKbps < minimumVideoBitrateKbps) {
         setBusy(false);
         fail(QStringLiteral("容量オーバー"),
              QStringLiteral("この動画を %1 MB 未満に変換することはできません。").arg(targetSizeMiB));
@@ -1777,9 +1947,9 @@ void AppController::startEncoding(int targetSizeMiB,
             const QString cacheId = QUuid::createUuid()
                                         .toString(QUuid::WithoutBraces)
                                         .section(QLatin1Char('-'), 0, 0);
-            const QString cacheName = QStringLiteral("%1_%2M_%3.mkv")
+            const QString cacheName = QStringLiteral("%1_%2_%3.mkv")
                                           .arg(input.completeBaseName())
-                                          .arg(targetSizeMiB)
+                                          .arg(outputTag(targetSizeMiB))
                                           .arg(cacheId);
             m_cacheFilePath = inputDirectory.filePath(cacheName);
         } while (QFileInfo::exists(m_cacheFilePath));
@@ -1826,7 +1996,59 @@ void AppController::startCacheCreation(qint64 startMs, qint64 endMs)
 
 void AppController::prepareEncodingAttempts(int videoBitrateKbps)
 {
-    auto argumentsForEncoder = [this, videoBitrateKbps](const QString &encoder) {
+    auto videoEncoderArguments = [this](const QString &encoder, int videoBitrateKbps) {
+        QStringList args;
+        const QString mode = m_rateMode;
+        const int crf = qualityToCrf(m_videoCodec, m_videoQuality);
+        const QString bitrate = QStringLiteral("%1k").arg(videoBitrateKbps);
+
+        // Presets for the software encoders.
+        if (encoder == QStringLiteral("libx264") || encoder == QStringLiteral("libx265")) {
+            args << QStringLiteral("-preset") << QStringLiteral("medium");
+        } else if (encoder == QStringLiteral("libsvtav1")) {
+            args << QStringLiteral("-preset") << QStringLiteral("6");
+        } else if (encoder == QStringLiteral("libvpx-vp9")) {
+            args << QStringLiteral("-deadline") << QStringLiteral("good")
+                 << QStringLiteral("-cpu-used") << QStringLiteral("2")
+                 << QStringLiteral("-row-mt") << QStringLiteral("1");
+        }
+
+        const bool software = encoder.startsWith(QStringLiteral("lib"));
+        if (mode == QStringLiteral("quality")) {
+            if (software) {
+                args << QStringLiteral("-crf") << QString::number(crf);
+                if (encoder == QStringLiteral("libvpx-vp9")) {
+                    // VP9 only treats -crf as constant quality with a zero bitrate.
+                    args << QStringLiteral("-b:v") << QStringLiteral("0");
+                }
+            } else if (encoder.endsWith(QStringLiteral("_nvenc"))) {
+                args << QStringLiteral("-rc") << QStringLiteral("vbr")
+                     << QStringLiteral("-cq") << QString::number(crf)
+                     << QStringLiteral("-b:v") << QStringLiteral("0");
+            } else if (encoder.endsWith(QStringLiteral("_qsv"))) {
+                args << QStringLiteral("-global_quality") << QString::number(crf);
+            } else if (encoder.endsWith(QStringLiteral("_amf"))) {
+                args << QStringLiteral("-rc") << QStringLiteral("cqp")
+                     << QStringLiteral("-qp_i") << QString::number(crf)
+                     << QStringLiteral("-qp_p") << QString::number(crf);
+            } else {
+                // VideoToolbox: 0-100, higher is better.
+                args << QStringLiteral("-q:v") << QString::number(std::max(1, m_videoQuality));
+            }
+        } else if (mode == QStringLiteral("bitrate")) {
+            args << QStringLiteral("-b:v") << bitrate;
+        } else {
+            args << QStringLiteral("-b:v") << bitrate;
+            if (encoder == QStringLiteral("libx264") || encoder == QStringLiteral("libx265")
+                || !software) {
+                args << QStringLiteral("-maxrate") << QStringLiteral("%1k").arg(videoBitrateKbps + 5)
+                     << QStringLiteral("-bufsize") << QStringLiteral("%1k").arg(videoBitrateKbps * 2);
+            }
+        }
+        return args;
+    };
+
+    auto argumentsForEncoder = [this, videoBitrateKbps, videoEncoderArguments](const QString &encoder) {
         QStringList arguments {QStringLiteral("-y")};
         arguments << QStringLiteral("-i") << m_encodingInputPath;
         const bool cacheInput = !m_cacheFilePath.isEmpty()
@@ -1849,13 +2071,12 @@ void AppController::prepareEncodingAttempts(int videoBitrateKbps)
         }
 
         arguments << QStringLiteral("-c:v") << encoder;
-        if (encoder == QStringLiteral("libx264")) {
-            arguments << QStringLiteral("-preset") << QStringLiteral("medium");
+        arguments << videoEncoderArguments(encoder, videoBitrateKbps);
+        arguments << QStringLiteral("-pix_fmt") << QStringLiteral("yuv420p");
+        if (m_videoCodec == QStringLiteral("hevc")) {
+            // Lets QuickTime and Apple devices play H.265 in an MP4.
+            arguments << QStringLiteral("-tag:v") << QStringLiteral("hvc1");
         }
-        arguments << QStringLiteral("-b:v") << QStringLiteral("%1k").arg(videoBitrateKbps)
-                  << QStringLiteral("-maxrate") << QStringLiteral("%1k").arg(videoBitrateKbps + 5)
-                  << QStringLiteral("-bufsize") << QStringLiteral("%1k").arg(videoBitrateKbps * 2)
-                  << QStringLiteral("-pix_fmt") << QStringLiteral("yuv420p");
         if (!audioTracks.isEmpty()) {
             arguments << QStringLiteral("-c:a") << QStringLiteral("aac")
                       << QStringLiteral("-b:a") << QStringLiteral("%1k").arg(m_audioBitrateKbps);
@@ -1871,24 +2092,23 @@ void AppController::prepareEncodingAttempts(int videoBitrateKbps)
 
     m_encodingAttempts.clear();
     m_encodingAttemptLabels.clear();
-    const QStringList hardwareEncoders = m_hardwareEncodingRequested
-        ? availableHardwareEncoders()
+    const CodecInfo *codecInfo = findCodec(m_videoCodec);
+    const QString cpuEncoder = QLatin1String(codecInfo != nullptr ? codecInfo->cpuEncoder : "libx264");
+    const bool cpuAvailable = ffmpegEncoderNames().contains(cpuEncoder);
+    // A codec with no software encoder in this FFmpeg (for example H.265 on
+    // macOS) can only be encoded by the GPU, so it is used even when unchecked.
+    const QStringList hardwareEncoders = (m_hardwareEncodingRequested || !cpuAvailable)
+        ? availableHardwareEncoders(m_videoCodec)
         : QStringList{};
     for (const QString &encoder : hardwareEncoders) {
         m_encodingAttempts.append(argumentsForEncoder(encoder));
-        if (encoder == QStringLiteral("h264_nvenc")) {
-            m_encodingAttemptLabels.append(QStringLiteral("NVIDIA GPU"));
-        } else if (encoder == QStringLiteral("h264_qsv")) {
-            m_encodingAttemptLabels.append(QStringLiteral("Intel GPU"));
-        } else if (encoder == QStringLiteral("h264_amf")) {
-            m_encodingAttemptLabels.append(QStringLiteral("AMD GPU"));
-        } else {
-            m_encodingAttemptLabels.append(QStringLiteral("Apple VideoToolbox"));
-        }
+        m_encodingAttemptLabels.append(hardwareEncoderLabel(encoder));
     }
     m_hardwareEncodingAttemptCount = m_encodingAttempts.size();
-    m_encodingAttempts.append(argumentsForEncoder(QStringLiteral("libx264")));
-    m_encodingAttemptLabels.append(QStringLiteral("CPU"));
+    if (cpuAvailable) {
+        m_encodingAttempts.append(argumentsForEncoder(cpuEncoder));
+        m_encodingAttemptLabels.append(QStringLiteral("CPU"));
+    }
     m_currentEncodingAttempt = 0;
     m_progressBuffer.clear();
     startCurrentEncodingAttempt();
@@ -1939,8 +2159,17 @@ void AppController::startCurrentEncodingAttempt()
     }
 }
 
-QStringList AppController::availableHardwareEncoders() const
+QStringList AppController::ffmpegEncoderNames()
 {
+    if (!m_encoderNames.isEmpty() && m_encoderNamesFfmpegPath == m_ffmpegPath) {
+        return m_encoderNames;
+    }
+    m_encoderNames.clear();
+    m_encoderNamesFfmpegPath = m_ffmpegPath;
+    if (m_ffmpegPath.isEmpty()) {
+        return {};
+    }
+
     QProcess encoderProbe;
     encoderProbe.setProcessChannelMode(QProcess::MergedChannels);
     encoderProbe.start(m_ffmpegPath,
@@ -1951,21 +2180,40 @@ QStringList AppController::availableHardwareEncoders() const
         return {};
     }
 
-    const QByteArray encoderList = encoderProbe.readAllStandardOutput();
+    // Lines look like " V....D libx264   libx264 H.264 / ...".
+    const QStringList lines = QString::fromUtf8(encoderProbe.readAllStandardOutput())
+                                  .split(QLatin1Char('\n'));
+    static const QRegularExpression pattern(QStringLiteral("^\\s*[VAS][\\w.]{5}\\s+(\\S+)"));
+    for (const QString &line : lines) {
+        const QRegularExpressionMatch match = pattern.match(line);
+        if (match.hasMatch()) {
+            m_encoderNames.append(match.captured(1));
+        }
+    }
+    return m_encoderNames;
+}
+
+QStringList AppController::availableHardwareEncoders(const QString &codec)
+{
+    const CodecInfo *info = findCodec(codec);
+    if (info == nullptr || info->hardwarePrefix[0] == '\0') {
+        return {};
+    }
+    const QString prefix = QLatin1String(info->hardwarePrefix);
+    const QStringList encoders = ffmpegEncoderNames();
+
     QStringList candidates;
 #ifdef Q_OS_WIN
-    candidates << QStringLiteral("h264_nvenc")
-               << QStringLiteral("h264_qsv")
-               << QStringLiteral("h264_amf");
+    candidates << prefix + QStringLiteral("_nvenc")
+               << prefix + QStringLiteral("_qsv")
+               << prefix + QStringLiteral("_amf");
 #elif defined(Q_OS_MACOS)
-    candidates << QStringLiteral("h264_videotoolbox");
+    candidates << prefix + QStringLiteral("_videotoolbox");
 #endif
 
     QStringList available;
     for (const QString &candidate : candidates) {
-        if (encoderList.contains((QByteArrayLiteral(" ")
-                                  + candidate.toUtf8()
-                                  + QByteArrayLiteral(" ")))) {
+        if (encoders.contains(candidate)) {
             available.append(candidate);
         }
     }
@@ -2078,10 +2326,26 @@ void AppController::fail(const QString &title, const QString &message)
     emit errorOccurred(title, message.isEmpty() ? QStringLiteral("不明なエラーが発生しました。") : message);
 }
 
+QString AppController::outputTag(int targetSizeMiB) const
+{
+    QString tag;
+    if (m_rateMode == QStringLiteral("quality")) {
+        tag = QStringLiteral("q%1").arg(m_videoQuality);
+    } else if (m_rateMode == QStringLiteral("bitrate")) {
+        tag = QStringLiteral("%1k").arg(m_customVideoBitrateKbps);
+    } else {
+        tag = QStringLiteral("%1M").arg(targetSizeMiB);
+    }
+    if (m_videoCodec != QStringLiteral("h264")) {
+        tag += QLatin1Char('_') + m_videoCodec;
+    }
+    return tag;
+}
+
 QString AppController::buildOutputPath(int targetSizeMiB, qint64 startMs, qint64 endMs) const
 {
     const QFileInfo input(m_selectedFilePath);
-    QString suffix = QStringLiteral("_%1M").arg(targetSizeMiB);
+    QString suffix = QLatin1Char('_') + outputTag(targetSizeMiB);
     if (startMs >= 0) {
         auto compactTime = [](qint64 value) {
             QString result = formatTime(value);
