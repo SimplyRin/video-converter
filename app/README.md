@@ -63,12 +63,12 @@ Windows版はルートの`DiscordVideo.exe`を起動します。これは外部D
 - 自動調整時の解析範囲確認と、トラックごとの解析進行率表示
 - 再生、一時停止、シーク、トリミング範囲指定
 - FFprobe による動画時間取得
-- AAC 音声の MP4 エンコード (映像コーデックは H.264 / H.265 (HEVC) / AV1 / VP9 から選択)
+- AAC 音声の MP4 エンコード (映像コーデックは H.264 / H.265 (HEVC) / AV1 / VP9 / MPEG-4 から選択)
 - 変換方法を 3 通りから選択: ファイルサイズ指定 / 画質指定 (CRF 相当の 0-100) / 映像ビットレート指定
 - 選択できるコーデックは、使用している FFmpeg が対応するものだけが表示されます
-  (Windows 版は 4 種類すべて、macOS 版は H.264 と H.265 (VideoToolbox))
+  (Windows 版は 5 種類すべて、macOS 版は H.264 と H.265 (VideoToolbox))
 - WindowsのNVENC、Quick Sync、AMFおよびmacOSのVideoToolboxによる任意のGPUエンコード
-- GPUエンコードを利用できない場合の CPU エンコード (libx264 / libx265 / libsvtav1 / libvpx-vp9) への自動フォールバック
+- GPUエンコードを利用できない場合の CPU エンコード (libx264 / libx265 / libsvtav1 / libvpx-vp9 / mpeg4) への自動フォールバック
 - トリミング範囲と選択トラックを`-c copy`で無劣化の一時MKVへ保存してから行う最終エンコード
 - 一時MKVをエンコード完了後に削除する任意オプション（既定では保持）
 - 起動後にGitHub Releaseを非同期確認し、更新がある場合に情報ボタンで通知

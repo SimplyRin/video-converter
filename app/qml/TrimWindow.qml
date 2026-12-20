@@ -595,7 +595,8 @@ ApplicationWindow {
                     }
                     Label {
                         Layout.preferredWidth: 130
-                        text: Math.round(qualitySlider.value) + " (CRF "
+                        text: Math.round(qualitySlider.value)
+                              + (backend.videoCodec === "mpeg4" ? " (q:v " : " (CRF ")
                               + backend.qualityToCrf(backend.videoCodec, Math.round(qualitySlider.value)) + ")"
                     }
                 }

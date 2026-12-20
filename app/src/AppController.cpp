@@ -65,6 +65,9 @@ constexpr CodecInfo codecTable[] = {
     {"hevc", "H.265 / HEVC (高圧縮)", "libx265", "hevc", 18, 45},
     {"av1", "AV1 (最高圧縮・低速)", "libsvtav1", "av1", 20, 55},
     {"vp9", "VP9", "libvpx-vp9", "", 18, 58},
+    // MPEG-4 Part 2 (the "mpeg4" encoder): old, but plays on very old devices.
+    // The quality value is a qscale, where 2 is best and 31 is worst.
+    {"mpeg4", "MPEG-4 (古い機器向け)", "mpeg4", "", 2, 31},
 };
 
 const CodecInfo *findCodec(const QString &id)
@@ -2013,9 +2016,12 @@ void AppController::prepareEncodingAttempts(int videoBitrateKbps)
                  << QStringLiteral("-row-mt") << QStringLiteral("1");
         }
 
-        const bool software = encoder.startsWith(QStringLiteral("lib"));
+        const bool software = encoder.startsWith(QStringLiteral("lib"))
+            || encoder == QStringLiteral("mpeg4");
         if (mode == QStringLiteral("quality")) {
-            if (software) {
+            if (encoder == QStringLiteral("mpeg4")) {
+                args << QStringLiteral("-q:v") << QString::number(crf);
+            } else if (software) {
                 args << QStringLiteral("-crf") << QString::number(crf);
                 if (encoder == QStringLiteral("libvpx-vp9")) {
                     // VP9 only treats -crf as constant quality with a zero bitrate.
