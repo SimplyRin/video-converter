@@ -66,16 +66,23 @@ struct CodecInfo {
     // values are the well-known 21 / 23 / 25; the others are the usual
     // equivalents for that codec's CRF scale.
     int presetCrf[3];
+    // Shown under the custom CRF slider.
+    const char *recommendation;
 };
 
 constexpr CodecInfo codecTable[] = {
-    {"h264", "H.264 (互換性が高い)", "libx264", "h264", 14, 40, 0, 51, {21, 23, 25}},
-    {"hevc", "H.265 / HEVC (高圧縮)", "libx265", "hevc", 18, 45, 0, 51, {25, 28, 31}},
-    {"av1", "AV1 (最高圧縮・低速)", "libsvtav1", "av1", 20, 55, 0, 63, {28, 32, 36}},
-    {"vp9", "VP9", "libvpx-vp9", "", 18, 58, 0, 63, {27, 31, 35}},
+    {"h264", "H.264 (互換性が高い)", "libx264", "h264", 14, 40, 0, 51, {21, 23, 25},
+     "おすすめ: 18 - 28 (標準 23)。18 前後はほぼ元の画質、28 を超えると劣化が目立ちます。"},
+    {"hevc", "H.265 / HEVC (高圧縮)", "libx265", "hevc", 18, 45, 0, 51, {25, 28, 31},
+     "おすすめ: 22 - 32 (標準 28)。同じ画質なら H.264 より小さくなります。23 前後が高画質です。"},
+    {"av1", "AV1 (最高圧縮・低速)", "libsvtav1", "av1", 20, 55, 0, 63, {28, 32, 36},
+     "おすすめ: 24 - 40 (標準 32)。数値が大きいほど小さくなりますが、40 を超えると劣化が目立ちます。"},
+    {"vp9", "VP9", "libvpx-vp9", "", 18, 58, 0, 63, {27, 31, 35},
+     "おすすめ: 24 - 36 (標準 31)。Google が 1080p で推奨する値は 31 です。"},
     // MPEG-4 Part 2 (the "mpeg4" encoder): old, but plays on very old devices.
     // The quality value is a qscale, where 2 is best and 31 is worst.
-    {"mpeg4", "MPEG-4 (古い機器向け)", "mpeg4", "", 2, 31, 1, 31, {3, 5, 8}},
+    {"mpeg4", "MPEG-4 (古い機器向け)", "mpeg4", "", 2, 31, 1, 31, {3, 5, 8},
+     "おすすめ: 2 - 8 (標準 5)。2 から 3 が高画質、8 を超えるとブロックノイズが目立ちます。"},
 };
 
 const CodecInfo *findCodec(const QString &id)
@@ -933,6 +940,12 @@ int AppController::crfMaximum(const QString &codec) const
 {
     const CodecInfo *info = findCodec(codec);
     return info != nullptr ? info->maxCrf : 51;
+}
+
+QString AppController::crfRecommendation(const QString &codec) const
+{
+    const CodecInfo *info = findCodec(codec);
+    return info != nullptr ? QString::fromUtf8(info->recommendation) : QString();
 }
 
 int AppController::effectiveCrf() const

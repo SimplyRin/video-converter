@@ -650,6 +650,14 @@ ApplicationWindow {
                             opacity: 0.75
                         }
                     }
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: backend.crfRecommendation(backend.videoCodec)
+                        wrapMode: Text.WordWrap
+                        font.pixelSize: 11
+                        color: trimWindow.palette.window.hslLightness < 0.5 ? "#81c784" : "#2e7d32"
+                    }
                 }
 
                 Label {

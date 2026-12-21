@@ -141,6 +141,8 @@ public:
     [[nodiscard]] Q_INVOKABLE int crfMaximum(const QString &codec) const;
     // The CRF that will actually be used for the current codec and preset.
     [[nodiscard]] Q_INVOKABLE int effectiveCrf() const;
+    // A short note on which CRF values suit the codec.
+    [[nodiscard]] Q_INVOKABLE QString crfRecommendation(const QString &codec) const;
     Q_INVOKABLE void encode(int targetSizeMiB,
                             qint64 startMs = -1,
                             qint64 endMs = -1,
