@@ -607,21 +607,48 @@ ApplicationWindow {
                     text: backend.videoCodec === "mpeg4" ? "q:v の値:" : "CRF の値:"
                     visible: backend.rateMode === "quality" && backend.qualityPreset === "custom"
                 }
-                RowLayout {
+                ColumnLayout {
+                    Layout.fillWidth: true
                     visible: backend.rateMode === "quality" && backend.qualityPreset === "custom"
-                    spacing: 8
-                    SpinBox {
-                        from: backend.crfMinimum(backend.videoCodec)
-                        to: backend.crfMaximum(backend.videoCodec)
-                        editable: true
-                        value: Math.min(Math.max(backend.customCrf, from), to)
-                        onValueModified: backend.customCrf = value
+                    spacing: 2
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+
+                        Slider {
+                            id: crfSlider
+                            Layout.fillWidth: true
+                            from: backend.crfMinimum(backend.videoCodec)
+                            to: backend.crfMaximum(backend.videoCodec)
+                            stepSize: 1
+                            snapMode: Slider.SnapAlways
+                            value: Math.min(Math.max(backend.customCrf, from), to)
+                            onMoved: backend.customCrf = Math.round(value)
+                        }
+
+                        Label {
+                            Layout.preferredWidth: 28
+                            horizontalAlignment: Text.AlignRight
+                            text: Math.round(crfSlider.value)
+                            font.bold: true
+                        }
                     }
-                    Label {
-                        text: "小さいほど高画質 (" + backend.crfMinimum(backend.videoCodec)
-                              + " - " + backend.crfMaximum(backend.videoCodec) + ")"
-                        font.pixelSize: 11
-                        opacity: 0.75
+
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        Label {
+                            text: "◀ 高画質・ファイル大 (" + crfSlider.from + ")"
+                            font.pixelSize: 11
+                            opacity: 0.75
+                        }
+                        Item { Layout.fillWidth: true }
+                        Label {
+                            text: "低画質・ファイル小 (" + crfSlider.to + ") ▶"
+                            font.pixelSize: 11
+                            opacity: 0.75
+                        }
                     }
                 }
 
