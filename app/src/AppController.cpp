@@ -47,7 +47,7 @@ constexpr int minimumVideoBitrateKbps = 50;
 constexpr double containerSafetyFactor = 0.97;
 constexpr int minimumCustomBitrateKbps = 100;
 constexpr int maximumCustomBitrateKbps = 200000;
-constexpr int defaultVideoQuality = 65;
+constexpr int defaultCustomCrf = 23;
 
 struct CodecInfo {
     const char *id;
@@ -55,19 +55,27 @@ struct CodecInfo {
     const char *cpuEncoder;
     // Prefix of the hardware encoder names (<prefix>_nvenc and so on).
     const char *hardwarePrefix;
-    // CRF at quality 100 (best) and at quality 0 (worst).
+    // CRF treated as best / worst when a CRF is turned into VideoToolbox's
+    // 0-100 quality scale.
     int bestCrf;
     int worstCrf;
+    // Range accepted for a custom CRF.
+    int minCrf;
+    int maxCrf;
+    // CRF for the quality-first / standard / speed-first presets. The H.264
+    // values are the well-known 21 / 23 / 25; the others are the usual
+    // equivalents for that codec's CRF scale.
+    int presetCrf[3];
 };
 
 constexpr CodecInfo codecTable[] = {
-    {"h264", "H.264 (互換性が高い)", "libx264", "h264", 14, 40},
-    {"hevc", "H.265 / HEVC (高圧縮)", "libx265", "hevc", 18, 45},
-    {"av1", "AV1 (最高圧縮・低速)", "libsvtav1", "av1", 20, 55},
-    {"vp9", "VP9", "libvpx-vp9", "", 18, 58},
+    {"h264", "H.264 (互換性が高い)", "libx264", "h264", 14, 40, 0, 51, {21, 23, 25}},
+    {"hevc", "H.265 / HEVC (高圧縮)", "libx265", "hevc", 18, 45, 0, 51, {25, 28, 31}},
+    {"av1", "AV1 (最高圧縮・低速)", "libsvtav1", "av1", 20, 55, 0, 63, {28, 32, 36}},
+    {"vp9", "VP9", "libvpx-vp9", "", 18, 58, 0, 63, {27, 31, 35}},
     // MPEG-4 Part 2 (the "mpeg4" encoder): old, but plays on very old devices.
     // The quality value is a qscale, where 2 is best and 31 is worst.
-    {"mpeg4", "MPEG-4 (古い機器向け)", "mpeg4", "", 2, 31},
+    {"mpeg4", "MPEG-4 (古い機器向け)", "mpeg4", "", 2, 31, 1, 31, {3, 5, 8}},
 };
 
 const CodecInfo *findCodec(const QString &id)
@@ -78,6 +86,21 @@ const CodecInfo *findCodec(const QString &id)
         }
     }
     return nullptr;
+}
+
+// 0 = quality first, 1 = standard, 2 = speed first, -1 = custom / unknown.
+int presetIndex(const QString &preset)
+{
+    if (preset == QStringLiteral("high")) {
+        return 0;
+    }
+    if (preset == QStringLiteral("standard")) {
+        return 1;
+    }
+    if (preset == QStringLiteral("fast")) {
+        return 2;
+    }
+    return -1;
 }
 
 QString hardwareEncoderLabel(const QString &encoder)
@@ -229,9 +252,13 @@ AppController::AppController(QObject *parent)
         && m_rateMode != QStringLiteral("bitrate")) {
         m_rateMode = QStringLiteral("size");
     }
-    m_videoQuality = std::clamp(
-        settings.value(QStringLiteral("encoding/videoQuality"), defaultVideoQuality).toInt(),
-        0, 100);
+    m_qualityPreset = settings.value(QStringLiteral("encoding/qualityPreset"),
+                                     QStringLiteral("standard")).toString();
+    if (presetIndex(m_qualityPreset) < 0 && m_qualityPreset != QStringLiteral("custom")) {
+        m_qualityPreset = QStringLiteral("standard");
+    }
+    m_customCrf = std::clamp(
+        settings.value(QStringLiteral("encoding/customCrf"), defaultCustomCrf).toInt(), 0, 63);
     m_customVideoBitrateKbps = std::clamp(
         settings.value(QStringLiteral("encoding/customVideoBitrateKbps"), 4000).toInt(),
         minimumCustomBitrateKbps, maximumCustomBitrateKbps);
@@ -810,9 +837,14 @@ QString AppController::rateMode() const
     return m_rateMode;
 }
 
-int AppController::videoQuality() const
+QString AppController::qualityPreset() const
 {
-    return m_videoQuality;
+    return m_qualityPreset;
+}
+
+int AppController::customCrf() const
+{
+    return m_customCrf;
 }
 
 int AppController::customVideoBitrateKbps() const
@@ -844,15 +876,27 @@ void AppController::setRateMode(const QString &mode)
     emit encodingSettingsChanged();
 }
 
-void AppController::setVideoQuality(int quality)
+void AppController::setQualityPreset(const QString &preset)
 {
-    const int adjusted = std::clamp(quality, 0, 100);
-    if (m_videoQuality == adjusted) {
+    if ((presetIndex(preset) < 0 && preset != QStringLiteral("custom"))
+        || m_qualityPreset == preset) {
         return;
     }
-    m_videoQuality = adjusted;
+    m_qualityPreset = preset;
     QSettings settings;
-    settings.setValue(QStringLiteral("encoding/videoQuality"), adjusted);
+    settings.setValue(QStringLiteral("encoding/qualityPreset"), preset);
+    emit encodingSettingsChanged();
+}
+
+void AppController::setCustomCrf(int crf)
+{
+    const int adjusted = std::clamp(crf, 0, 63);
+    if (m_customCrf == adjusted) {
+        return;
+    }
+    m_customCrf = adjusted;
+    QSettings settings;
+    settings.setValue(QStringLiteral("encoding/customCrf"), adjusted);
     emit encodingSettingsChanged();
 }
 
@@ -869,14 +913,34 @@ void AppController::setCustomVideoBitrateKbps(int bitrateKbps)
     emit encodingSettingsChanged();
 }
 
-int AppController::qualityToCrf(const QString &codec, int quality) const
+int AppController::presetCrf(const QString &codec, const QString &preset) const
 {
     const CodecInfo *info = findCodec(codec);
     if (info == nullptr) {
         info = &codecTable[0];
     }
-    const double ratio = std::clamp(quality, 0, 100) / 100.0;
-    return qRound(info->worstCrf + (info->bestCrf - info->worstCrf) * ratio);
+    const int index = presetIndex(preset);
+    return info->presetCrf[index < 0 ? 1 : index];
+}
+
+int AppController::crfMinimum(const QString &codec) const
+{
+    const CodecInfo *info = findCodec(codec);
+    return info != nullptr ? info->minCrf : 0;
+}
+
+int AppController::crfMaximum(const QString &codec) const
+{
+    const CodecInfo *info = findCodec(codec);
+    return info != nullptr ? info->maxCrf : 51;
+}
+
+int AppController::effectiveCrf() const
+{
+    if (m_qualityPreset == QStringLiteral("custom")) {
+        return std::clamp(m_customCrf, crfMinimum(m_videoCodec), crfMaximum(m_videoCodec));
+    }
+    return presetCrf(m_videoCodec, m_qualityPreset);
 }
 
 QVariantList AppController::videoCodecChoices()
@@ -2002,17 +2066,26 @@ void AppController::prepareEncodingAttempts(int videoBitrateKbps)
     auto videoEncoderArguments = [this](const QString &encoder, int videoBitrateKbps) {
         QStringList args;
         const QString mode = m_rateMode;
-        const int crf = qualityToCrf(m_videoCodec, m_videoQuality);
+        const int crf = effectiveCrf();
+        // Quality-first presets also use a slower, more thorough encoder
+        // setting; speed-first ones a faster setting. Other modes stay medium.
+        int speed = 1;
+        if (mode == QStringLiteral("quality") && presetIndex(m_qualityPreset) >= 0) {
+            speed = presetIndex(m_qualityPreset);
+        }
         const QString bitrate = QStringLiteral("%1k").arg(videoBitrateKbps);
 
         // Presets for the software encoders.
         if (encoder == QStringLiteral("libx264") || encoder == QStringLiteral("libx265")) {
-            args << QStringLiteral("-preset") << QStringLiteral("medium");
+            static const char *const x26xPresets[] = {"slow", "medium", "fast"};
+            args << QStringLiteral("-preset") << QLatin1String(x26xPresets[speed]);
         } else if (encoder == QStringLiteral("libsvtav1")) {
-            args << QStringLiteral("-preset") << QStringLiteral("6");
+            static const char *const svtPresets[] = {"4", "6", "8"};
+            args << QStringLiteral("-preset") << QLatin1String(svtPresets[speed]);
         } else if (encoder == QStringLiteral("libvpx-vp9")) {
             args << QStringLiteral("-deadline") << QStringLiteral("good")
-                 << QStringLiteral("-cpu-used") << QStringLiteral("2")
+                 << QStringLiteral("-cpu-used")
+                 << QLatin1String(speed == 0 ? "1" : (speed == 1 ? "2" : "4"))
                  << QStringLiteral("-row-mt") << QStringLiteral("1");
         }
 
@@ -2039,7 +2112,12 @@ void AppController::prepareEncodingAttempts(int videoBitrateKbps)
                      << QStringLiteral("-qp_p") << QString::number(crf);
             } else {
                 // VideoToolbox: 0-100, higher is better.
-                args << QStringLiteral("-q:v") << QString::number(std::max(1, m_videoQuality));
+                const CodecInfo *info = findCodec(m_videoCodec);
+                const int best = info != nullptr ? info->bestCrf : 14;
+                const int worst = info != nullptr ? info->worstCrf : 40;
+                const double ratio = std::clamp(
+                    static_cast<double>(worst - crf) / std::max(1, worst - best), 0.0, 1.0);
+                args << QStringLiteral("-q:v") << QString::number(std::max(1, qRound(ratio * 100.0)));
             }
         } else if (mode == QStringLiteral("bitrate")) {
             args << QStringLiteral("-b:v") << bitrate;
@@ -2336,7 +2414,9 @@ QString AppController::outputTag(int targetSizeMiB) const
 {
     QString tag;
     if (m_rateMode == QStringLiteral("quality")) {
-        tag = QStringLiteral("q%1").arg(m_videoQuality);
+        tag = QStringLiteral("%1%2")
+                  .arg(m_videoCodec == QStringLiteral("mpeg4") ? "qv" : "crf")
+                  .arg(effectiveCrf());
     } else if (m_rateMode == QStringLiteral("bitrate")) {
         tag = QStringLiteral("%1k").arg(m_customVideoBitrateKbps);
     } else {

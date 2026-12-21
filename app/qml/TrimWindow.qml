@@ -581,23 +581,47 @@ ApplicationWindow {
                     text: "画質:"
                     visible: backend.rateMode === "quality"
                 }
-                RowLayout {
+                ComboBox {
+                    id: qualityPresetBox
+                    Layout.fillWidth: true
                     visible: backend.rateMode === "quality"
+                    textRole: "text"
+                    valueRole: "value"
+                    model: [
+                        { value: "high", text: "品質重視 (CRF " + backend.presetCrf(backend.videoCodec, "high") + ")" },
+                        { value: "standard", text: "標準 (CRF " + backend.presetCrf(backend.videoCodec, "standard") + ")" },
+                        { value: "fast", text: "速度重視 (CRF " + backend.presetCrf(backend.videoCodec, "fast") + ")" },
+                        { value: "custom", text: "カスタム" }
+                    ]
+                    currentIndex: Math.max(0, ["high", "standard", "fast", "custom"].indexOf(backend.qualityPreset))
+                    onActivated: {
+                        if (currentValue === "custom" && backend.qualityPreset !== "custom") {
+                            // Start the custom value from what was selected.
+                            backend.customCrf = backend.effectiveCrf()
+                        }
+                        backend.qualityPreset = currentValue
+                    }
+                }
+
+                Label {
+                    text: backend.videoCodec === "mpeg4" ? "q:v の値:" : "CRF の値:"
+                    visible: backend.rateMode === "quality" && backend.qualityPreset === "custom"
+                }
+                RowLayout {
+                    visible: backend.rateMode === "quality" && backend.qualityPreset === "custom"
                     spacing: 8
-                    Slider {
-                        id: qualitySlider
-                        Layout.fillWidth: true
-                        from: 0
-                        to: 100
-                        stepSize: 1
-                        value: backend.videoQuality
-                        onMoved: backend.videoQuality = Math.round(value)
+                    SpinBox {
+                        from: backend.crfMinimum(backend.videoCodec)
+                        to: backend.crfMaximum(backend.videoCodec)
+                        editable: true
+                        value: Math.min(Math.max(backend.customCrf, from), to)
+                        onValueModified: backend.customCrf = value
                     }
                     Label {
-                        Layout.preferredWidth: 130
-                        text: Math.round(qualitySlider.value)
-                              + (backend.videoCodec === "mpeg4" ? " (q:v " : " (CRF ")
-                              + backend.qualityToCrf(backend.videoCodec, Math.round(qualitySlider.value)) + ")"
+                        text: "小さいほど高画質 (" + backend.crfMinimum(backend.videoCodec)
+                              + " - " + backend.crfMaximum(backend.videoCodec) + ")"
+                        font.pixelSize: 11
+                        opacity: 0.75
                     }
                 }
 
@@ -627,7 +651,7 @@ ApplicationWindow {
             font.pixelSize: 11
             opacity: 0.75
             text: backend.rateMode === "quality"
-                  ? "画質を一定に保って変換します。数値が大きいほど高画質で、ファイルサイズは動画の内容によって変わります。"
+                  ? "画質を一定に保って変換します。CRF は小さいほど高画質 (大きいファイル) で、ファイルサイズは動画の内容によって変わります。品質重視は低速、速度重視は高速なエンコード設定も使います。"
                   : backend.rateMode === "bitrate"
                     ? "映像を指定のビットレートで変換します。ファイルサイズは (映像 + 音声ビットレート) × 再生時間が目安です。"
                     : "目標のファイルサイズに収まるよう、映像ビットレートを自動で決めます。"

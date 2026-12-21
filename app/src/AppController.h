@@ -35,7 +35,8 @@ class AppController final : public QObject
     Q_PROPERTY(int audioBitrateKbps READ audioBitrateKbps WRITE setAudioBitrateKbps NOTIFY encodingSettingsChanged)
     Q_PROPERTY(QString videoCodec READ videoCodec WRITE setVideoCodec NOTIFY encodingSettingsChanged)
     Q_PROPERTY(QString rateMode READ rateMode WRITE setRateMode NOTIFY encodingSettingsChanged)
-    Q_PROPERTY(int videoQuality READ videoQuality WRITE setVideoQuality NOTIFY encodingSettingsChanged)
+    Q_PROPERTY(QString qualityPreset READ qualityPreset WRITE setQualityPreset NOTIFY encodingSettingsChanged)
+    Q_PROPERTY(int customCrf READ customCrf WRITE setCustomCrf NOTIFY encodingSettingsChanged)
     Q_PROPERTY(int customVideoBitrateKbps READ customVideoBitrateKbps WRITE setCustomVideoBitrateKbps NOTIFY encodingSettingsChanged)
     Q_PROPERTY(bool audioMeteringAvailable READ audioMeteringAvailable NOTIFY audioMeteringAvailableChanged)
     Q_PROPERTY(int selectedVideoTrack READ selectedVideoTrack WRITE setSelectedVideoTrack NOTIFY mediaTracksChanged)
@@ -123,16 +124,23 @@ public:
                                            bool analyzeAllTracks = false);
     [[nodiscard]] QString videoCodec() const;
     [[nodiscard]] QString rateMode() const;
-    [[nodiscard]] int videoQuality() const;
+    [[nodiscard]] QString qualityPreset() const;
+    [[nodiscard]] int customCrf() const;
     [[nodiscard]] int customVideoBitrateKbps() const;
     void setVideoCodec(const QString &codec);
     void setRateMode(const QString &mode);
-    void setVideoQuality(int quality);
+    void setQualityPreset(const QString &preset);
+    void setCustomCrf(int crf);
     void setCustomVideoBitrateKbps(int bitrateKbps);
     // Codecs the installed FFmpeg can encode, as [{value, text}] for a ComboBox.
     [[nodiscard]] Q_INVOKABLE QVariantList videoCodecChoices();
-    // The CRF-style value that a 0-100 quality maps to for the given codec.
-    [[nodiscard]] Q_INVOKABLE int qualityToCrf(const QString &codec, int quality) const;
+    // CRF of a preset ("high", "standard", "fast") for the given codec, and
+    // the range a custom CRF may take.
+    [[nodiscard]] Q_INVOKABLE int presetCrf(const QString &codec, const QString &preset) const;
+    [[nodiscard]] Q_INVOKABLE int crfMinimum(const QString &codec) const;
+    [[nodiscard]] Q_INVOKABLE int crfMaximum(const QString &codec) const;
+    // The CRF that will actually be used for the current codec and preset.
+    [[nodiscard]] Q_INVOKABLE int effectiveCrf() const;
     Q_INVOKABLE void encode(int targetSizeMiB,
                             qint64 startMs = -1,
                             qint64 endMs = -1,
@@ -284,7 +292,8 @@ private:
     int m_audioBitrateKbps = 96;
     QString m_videoCodec = QStringLiteral("h264");
     QString m_rateMode = QStringLiteral("size");
-    int m_videoQuality = 65;
+    QString m_qualityPreset = QStringLiteral("standard");
+    int m_customCrf = 23;
     int m_customVideoBitrateKbps = 4000;
     QStringList m_encoderNames;
     QString m_encoderNamesFfmpegPath;
