@@ -8,7 +8,7 @@ $ErrorActionPreference = "Stop"
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 $packageSource = (Resolve-Path $PackageDirectory).Path
 $installerScript = Join-Path $repoRoot ".github/installer/DiscordVideo.iss"
-$expectedInstaller = Join-Path $OutputDirectory "Windows-x64-Setup_v$Version.exe"
+$expectedInstaller = Join-Path $OutputDirectory "VideoConverter_Windows-x64-Setup_v$Version.exe"
 
 if (-not (Test-Path (Join-Path $packageSource "DiscordVideo.exe"))) {
     throw "The packaged DiscordVideo launcher was not found"

@@ -307,11 +307,11 @@ jobs:
         shell: bash
         run: |
           if [[ "${HAS_WINDOWS_ASSET}" == "true" ]]; then
-            test -f "release-assets/Windows-x64_v${VERSION}.zip"
-            test -f "release-assets/Windows-x64-Setup_v${VERSION}.exe"
+            test -f "release-assets/VideoConverter_Windows-x64_v${VERSION}.zip"
+            test -f "release-assets/VideoConverter_Windows-x64-Setup_v${VERSION}.exe"
           fi
           if [[ "${HAS_MACOS_ASSET}" == "true" ]]; then
-            test -f "release-assets/macOS-arm64_v${VERSION}.zip"
+            test -f "release-assets/VideoConverter_macOS-arm64_v${VERSION}.zip"
           fi
 
       - name: Create GitHub Release

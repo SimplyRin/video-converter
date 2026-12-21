@@ -21,9 +21,9 @@ Qt版はWebViewとXMLを使用しません。画面はQML、アプリケーシ�
 `vMAJOR.MINOR.FIX`形式のタグをpushすると、GitHub ActionsがWindows x64版とmacOS arm64版を
 ビルドし、同じタグのGitHub Releaseへ次の3ファイルを公開します。
 
-- `Windows-x64_vMAJOR.MINOR.FIX+BUILDNUM.zip`
-- `Windows-x64-Setup_vMAJOR.MINOR.FIX+BUILDNUM.exe`
-- `macOS-arm64_vMAJOR.MINOR.FIX+BUILDNUM.zip`
+- `VideoConverter_Windows-x64_vMAJOR.MINOR.FIX+BUILDNUM.zip`
+- `VideoConverter_Windows-x64-Setup_vMAJOR.MINOR.FIX+BUILDNUM.exe`
+- `VideoConverter_macOS-arm64_vMAJOR.MINOR.FIX+BUILDNUM.zip`
 
 `BUILDNUM`は、タグのコミットから辿れる全コミットについて、Gitのnumstatに記録された追加行数を
 合計した値です。例えば`cdaf9a3ccb87fd93fe963c536d66089c41958467`では`4091`になります。

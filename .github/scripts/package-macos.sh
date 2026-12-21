@@ -12,7 +12,7 @@ package_root="${RUNNER_TEMP:?RUNNER_TEMP is required}/package/DiscordVideo"
 app_source="${repo_root}/build/macos/DiscordVideo.app"
 app_bundle="${package_root}/DiscordVideo.app"
 ffmpeg_dir="${app_bundle}/Contents/MacOS/tools/ffmpeg"
-asset_path="${output_dir}/macOS-arm64_v${version}.zip"
+asset_path="${output_dir}/VideoConverter_macOS-arm64_v${version}.zip"
 
 mkdir -p "${package_root}" "${output_dir}"
 ditto "${app_source}" "${app_bundle}"
