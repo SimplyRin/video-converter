@@ -148,7 +148,7 @@ ReleaseVersion parseReleaseVersion(QString version)
 {
     version = version.trimmed();
     static const QRegularExpression pattern(
-        QStringLiteral(R"(^v?(\d+)\.(\d+)\.(\d+)(?:(?:-SNAPSHOT_(\d+))|(?:-PRE_([0-9a-f]{7,40})))?(?:\+(\d+))?$)"),
+        QStringLiteral(R"(^v?(\d+)\.(\d+)\.(\d+)(?:(?:-SNAPSHOT[_.](\d+))|(?:-PRE_([0-9a-f]{7,40})))?(?:\+(\d+))?$)"),
         QRegularExpression::CaseInsensitiveOption);
     const QRegularExpressionMatch match = pattern.match(version);
     if (!match.hasMatch()) {

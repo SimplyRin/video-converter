@@ -51,10 +51,18 @@ jobs:
         name: Calculate version and build number
         shell: bash
         run: |
+          explicit_version=""
           if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
             base_version="${GITHUB_REF_NAME#v}"
             release_tag="${GITHUB_REF_NAME}"
             is_prerelease="false"
+            # A tag such as v2.0.0-SNAPSHOT.1 is published as a pre-release
+            # under exactly that name.
+            if [[ "${base_version}" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-SNAPSHOT[._][0-9]+$ ]]; then
+              explicit_version="${base_version}"
+              base_version="${BASH_REMATCH[1]}"
+              is_prerelease="true"
+            fi
           else
             latest_stable_tag=""
             while IFS= read -r candidate; do
@@ -84,7 +92,9 @@ jobs:
             exit 1
           fi
 
-          if [[ "${is_prerelease}" == "true" ]]; then
+          if [[ -n "${explicit_version}" ]]; then
+            version="${explicit_version}"
+          elif [[ "${is_prerelease}" == "true" ]]; then
             IFS='.' read -r version_major version_minor version_patch <<< "${base_version}"
             next_patch=$((10#${version_patch} + 1))
             version="${version_major}.${version_minor}.${next_patch}-SNAPSHOT_${build_number}"
