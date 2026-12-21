@@ -176,7 +176,7 @@ jobs:
     name: macOS arm64
     needs: metadata
     if: github.event_name != 'workflow_dispatch' || inputs.build_macos
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       VERSION: ${{ needs.metadata.outputs.version }}
     steps:
@@ -190,7 +190,7 @@ jobs:
             shasum -a 256 .github/scripts/ffmpeg-macos-versions.env
             shasum -a 256 .github/scripts/build-ffmpeg-macos.sh
           } | shasum -a 256 | awk '{print $1}')"
-          echo "key=discordvideo-ffmpeg-macos14-arm64-${source_fingerprint}" \
+          echo "key=discordvideo-ffmpeg-macos15-arm64-${source_fingerprint}" \
             >> "${GITHUB_OUTPUT}"
 
       - id: ffmpeg-cache
