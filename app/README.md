@@ -63,12 +63,16 @@ Windows版はルートの`DiscordVideo.exe`を起動します。これは外部D
 - 自動調整時の解析範囲確認と、トラックごとの解析進行率表示
 - 再生、一時停止、シーク、トリミング範囲指定
 - FFprobe による動画時間取得
-- AAC 音声の MP4 エンコード (映像コーデックは H.264 / H.265 (HEVC) / AV1 / VP9 / MPEG-4 から選択)
-- 変換方法を 3 通りから選択: ファイルサイズ指定 / 画質指定 (品質重視 CRF 21 / 標準 23 / 速度重視 25 / カスタム。値は H.264 基準で、他のコーデックは相当値) / 映像ビットレート指定
-- 選択できるコーデックは、使用している FFmpeg が対応するものだけが表示されます
-  (Windows 版は 5 種類すべて、macOS 版は H.264 と H.265 (VideoToolbox))
+- 出力するファイル形式を MP4 / MKV / MOV / WebM / AVI / MPEG (.mpg) / MPEG-TS / WMV / FLV / GIF から選択
+- 映像コーデックは形式に合うものから選択: H.264 / H.265 (HEVC) / AV1 / VP9 / VP8 / MPEG-4 / MPEG-2 / MPEG-1 /
+  Motion JPEG / ProRes 422 / WMV8 / FLV1 / GIF
+- 音声は形式に合わせて AAC / Opus / MP3 (libmp3lame がなければ AC-3) / MP2 / WMA
+- 変換方法を 3 通りから選択: ファイルサイズ指定 / 画質指定 (品質重視 / 標準 / 速度重視 / カスタム) / 映像ビットレート指定
+  (GIF、ProRes、Motion JPEG は画質指定のみ)
+- 選択できる形式とコーデックは、使用している FFmpeg が対応するものだけが表示されます
+  (macOS 版の同梱 FFmpeg では、AV1、VP9、VP8、WebM は使えません)
 - WindowsのNVENC、Quick Sync、AMFおよびmacOSのVideoToolboxによる任意のGPUエンコード
-- GPUエンコードを利用できない場合の CPU エンコード (libx264 / libx265 / libsvtav1 / libvpx-vp9 / mpeg4) への自動フォールバック
+- GPUエンコードを利用できない場合の CPU エンコード (libx264 / libx265 / libsvtav1 / libvpx-vp9 / mpeg4 など) への自動フォールバック
 - トリミング範囲と選択トラックを`-c copy`で無劣化の一時MKVへ保存してから行う最終エンコード
 - 一時MKVをエンコード完了後に削除する任意オプション（既定では保持）
 - 起動後にGitHub Releaseを非同期確認し、更新がある場合に情報ボタンで通知

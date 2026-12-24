@@ -34,6 +34,9 @@ class AppController final : public QObject
     Q_PROPERTY(int defaultTargetSizeMiB READ defaultTargetSizeMiB WRITE setDefaultTargetSizeMiB NOTIFY encodingSettingsChanged)
     Q_PROPERTY(int audioBitrateKbps READ audioBitrateKbps WRITE setAudioBitrateKbps NOTIFY encodingSettingsChanged)
     Q_PROPERTY(QString videoCodec READ videoCodec WRITE setVideoCodec NOTIFY encodingSettingsChanged)
+    Q_PROPERTY(QString outputFormat READ outputFormat WRITE setOutputFormat NOTIFY encodingSettingsChanged)
+    // rateMode, except for codecs that can only be encoded by quality (GIF, ProRes, MJPEG).
+    Q_PROPERTY(QString effectiveRateMode READ effectiveRateMode NOTIFY encodingSettingsChanged)
     Q_PROPERTY(QString rateMode READ rateMode WRITE setRateMode NOTIFY encodingSettingsChanged)
     Q_PROPERTY(QString qualityPreset READ qualityPreset WRITE setQualityPreset NOTIFY encodingSettingsChanged)
     Q_PROPERTY(int customCrf READ customCrf WRITE setCustomCrf NOTIFY encodingSettingsChanged)
@@ -123,6 +126,13 @@ public:
     Q_INVOKABLE void autoAdjustAudioTracks(double targetDb = -8.0,
                                            bool analyzeAllTracks = false);
     [[nodiscard]] QString videoCodec() const;
+    [[nodiscard]] QString outputFormat() const;
+    void setOutputFormat(const QString &format);
+    [[nodiscard]] QString effectiveRateMode() const;
+    // Containers the installed FFmpeg can write, as [{value, text}].
+    [[nodiscard]] Q_INVOKABLE QVariantList outputFormatChoices();
+    // True when the codec's quality value is a -q:v scale rather than a CRF.
+    [[nodiscard]] Q_INVOKABLE bool usesQualityScale(const QString &codec) const;
     [[nodiscard]] QString rateMode() const;
     [[nodiscard]] QString qualityPreset() const;
     [[nodiscard]] int customCrf() const;
@@ -132,7 +142,7 @@ public:
     void setQualityPreset(const QString &preset);
     void setCustomCrf(int crf);
     void setCustomVideoBitrateKbps(int bitrateKbps);
-    // Codecs the installed FFmpeg can encode, as [{value, text}] for a ComboBox.
+    // Codecs of the output format that the installed FFmpeg can encode, as [{value, text}] for a ComboBox.
     [[nodiscard]] Q_INVOKABLE QVariantList videoCodecChoices();
     // CRF of a preset ("high", "standard", "fast") for the given codec, and
     // the range a custom CRF may take.
@@ -192,6 +202,7 @@ private:
         QString language;
         int width = 0;
         int height = 0;
+        double frameRate = 0.0;
     };
 
     void locateTools();
@@ -228,6 +239,9 @@ private:
     [[nodiscard]] QString outputTag(int targetSizeMiB) const;
     void startCurrentEncodingAttempt();
     [[nodiscard]] QStringList availableHardwareEncoders(const QString &codec);
+    [[nodiscard]] bool codecUsable(const QString &codec);
+    // Audio encoder for the current output format; empty when it has no audio.
+    [[nodiscard]] QString audioEncoder();
     void consumeCacheProgressOutput();
     void consumeProgressOutput();
     void removeCacheFile();
@@ -293,6 +307,7 @@ private:
     int m_defaultTargetSizeMiB = 10;
     int m_audioBitrateKbps = 96;
     QString m_videoCodec = QStringLiteral("h264");
+    QString m_outputFormat = QStringLiteral("mp4");
     QString m_rateMode = QStringLiteral("size");
     QString m_qualityPreset = QStringLiteral("standard");
     int m_customCrf = 23;

@@ -92,6 +92,23 @@ ApplicationWindow {
 
     property var codecChoices: []
 
+    readonly property string qualityUnit: backend.videoCodec === "gif" ? "レベル"
+        : backend.usesQualityScale(backend.videoCodec) ? "q:v" : "CRF"
+    property var formatChoices: []
+
+    function refreshFormatChoices() {
+        formatChoices = backend.outputFormatChoices()
+        let index = 0
+        for (let i = 0; i < formatChoices.length; ++i) {
+            if (formatChoices[i].value === backend.outputFormat)
+                index = i
+        }
+        formatBox.currentIndex = index
+        if (formatChoices.length > 0 && formatChoices[index].value !== backend.outputFormat)
+            backend.outputFormat = formatChoices[index].value
+        refreshCodecChoices()
+    }
+
     function refreshCodecChoices() {
         codecChoices = backend.videoCodecChoices()
         let index = 0
@@ -106,7 +123,7 @@ ApplicationWindow {
     }
 
     function openVideo(url, targetSize) {
-        refreshCodecChoices()
+        refreshFormatChoices()
         targetSizeMiB = targetSize
         startPosition = -1
         endPosition = -1
@@ -535,6 +552,19 @@ ApplicationWindow {
                 columnSpacing: 12
                 rowSpacing: 8
 
+                Label { text: "ファイル形式:" }
+                ComboBox {
+                    id: formatBox
+                    Layout.fillWidth: true
+                    model: trimWindow.formatChoices
+                    textRole: "text"
+                    valueRole: "value"
+                    onActivated: {
+                        backend.outputFormat = currentValue
+                        trimWindow.refreshCodecChoices()
+                    }
+                }
+
                 Label { text: "コーデック:" }
                 ComboBox {
                     id: codecBox
@@ -551,21 +581,22 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     textRole: "text"
                     valueRole: "value"
+                    enabled: ["gif", "prores", "mjpeg"].indexOf(backend.videoCodec) < 0
                     model: [
                         { value: "size", text: "ファイルサイズを指定" },
                         { value: "quality", text: "画質を指定 (サイズは映像次第)" },
                         { value: "bitrate", text: "映像ビットレートを指定" }
                     ]
-                    currentIndex: Math.max(0, ["size", "quality", "bitrate"].indexOf(backend.rateMode))
+                    currentIndex: Math.max(0, ["size", "quality", "bitrate"].indexOf(backend.effectiveRateMode))
                     onActivated: backend.rateMode = currentValue
                 }
 
                 Label {
                     text: "目標サイズ:"
-                    visible: backend.rateMode === "size"
+                    visible: backend.effectiveRateMode === "size"
                 }
                 RowLayout {
-                    visible: backend.rateMode === "size"
+                    visible: backend.effectiveRateMode === "size"
                     spacing: 6
                     SpinBox {
                         from: 1
@@ -579,18 +610,18 @@ ApplicationWindow {
 
                 Label {
                     text: "画質:"
-                    visible: backend.rateMode === "quality"
+                    visible: backend.effectiveRateMode === "quality"
                 }
                 ComboBox {
                     id: qualityPresetBox
                     Layout.fillWidth: true
-                    visible: backend.rateMode === "quality"
+                    visible: backend.effectiveRateMode === "quality"
                     textRole: "text"
                     valueRole: "value"
                     model: [
-                        { value: "high", text: "品質重視 (CRF " + backend.presetCrf(backend.videoCodec, "high") + ")" },
-                        { value: "standard", text: "標準 (CRF " + backend.presetCrf(backend.videoCodec, "standard") + ")" },
-                        { value: "fast", text: "速度重視 (CRF " + backend.presetCrf(backend.videoCodec, "fast") + ")" },
+                        { value: "high", text: "品質重視 (" + trimWindow.qualityUnit + " " + backend.presetCrf(backend.videoCodec, "high") + ")" },
+                        { value: "standard", text: "標準 (" + trimWindow.qualityUnit + " " + backend.presetCrf(backend.videoCodec, "standard") + ")" },
+                        { value: "fast", text: "速度重視 (" + trimWindow.qualityUnit + " " + backend.presetCrf(backend.videoCodec, "fast") + ")" },
                         { value: "custom", text: "カスタム" }
                     ]
                     currentIndex: Math.max(0, ["high", "standard", "fast", "custom"].indexOf(backend.qualityPreset))
@@ -604,12 +635,12 @@ ApplicationWindow {
                 }
 
                 Label {
-                    text: backend.videoCodec === "mpeg4" ? "q:v の値:" : "CRF の値:"
-                    visible: backend.rateMode === "quality" && backend.qualityPreset === "custom"
+                    text: trimWindow.qualityUnit + " の値:"
+                    visible: backend.effectiveRateMode === "quality" && backend.qualityPreset === "custom"
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
-                    visible: backend.rateMode === "quality" && backend.qualityPreset === "custom"
+                    visible: backend.effectiveRateMode === "quality" && backend.qualityPreset === "custom"
                     spacing: 2
 
                     RowLayout {
@@ -662,10 +693,10 @@ ApplicationWindow {
 
                 Label {
                     text: "映像ビットレート:"
-                    visible: backend.rateMode === "bitrate"
+                    visible: backend.effectiveRateMode === "bitrate"
                 }
                 RowLayout {
-                    visible: backend.rateMode === "bitrate"
+                    visible: backend.effectiveRateMode === "bitrate"
                     spacing: 6
                     SpinBox {
                         from: 100
@@ -685,9 +716,9 @@ ApplicationWindow {
             wrapMode: Text.WordWrap
             font.pixelSize: 11
             opacity: 0.75
-            text: backend.rateMode === "quality"
-                  ? "画質を一定に保って変換します。CRF は小さいほど高画質 (大きいファイル) で、ファイルサイズは動画の内容によって変わります。品質重視は低速、速度重視は高速なエンコード設定も使います。"
-                  : backend.rateMode === "bitrate"
+            text: backend.effectiveRateMode === "quality"
+                  ? "画質を一定に保って変換します。数値は小さいほど高画質 (大きいファイル) で、ファイルサイズは動画の内容によって変わります。品質重視は低速、速度重視は高速なエンコード設定も使います。"
+                  : backend.effectiveRateMode === "bitrate"
                     ? "映像を指定のビットレートで変換します。ファイルサイズは (映像 + 音声ビットレート) × 再生時間が目安です。"
                     : "目標のファイルサイズに収まるよう、映像ビットレートを自動で決めます。"
         }

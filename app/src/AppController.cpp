@@ -44,7 +44,6 @@ constexpr int maximumAudioBitrateKbps = 320;
 constexpr int fallbackTargetSizeMiB = 10;
 constexpr int maximumTargetSizeMiB = 4096;
 constexpr int minimumVideoBitrateKbps = 50;
-constexpr double containerSafetyFactor = 0.97;
 constexpr int minimumCustomBitrateKbps = 100;
 constexpr int maximumCustomBitrateKbps = 200000;
 constexpr int defaultCustomCrf = 23;
@@ -68,6 +67,8 @@ struct CodecInfo {
     int presetCrf[3];
     // Shown under the custom CRF slider.
     const char *recommendation;
+    // True when quality is a -q:v scale rather than a CRF.
+    bool qscale = false;
 };
 
 constexpr CodecInfo codecTable[] = {
@@ -82,8 +83,113 @@ constexpr CodecInfo codecTable[] = {
     // MPEG-4 Part 2 (the "mpeg4" encoder): old, but plays on very old devices.
     // The quality value is a qscale, where 2 is best and 31 is worst.
     {"mpeg4", "MPEG-4 (古い機器向け)", "mpeg4", "", 2, 31, 1, 31, {3, 5, 8},
-     "おすすめ: 2 - 8 (標準 5)。2 から 3 が高画質、8 を超えるとブロックノイズが目立ちます。"},
+     "おすすめ: 2 - 8 (標準 5)。2 から 3 が高画質、8 を超えるとブロックノイズが目立ちます。", true},
+    {"mpeg2", "MPEG-2 (DVD / 放送で使われる形式)", "mpeg2video", "", 2, 31, 2, 31, {3, 5, 8},
+     "おすすめ: 2 - 8 (標準 5)。2 から 3 が高画質、8 を超えるとブロックノイズが目立ちます。", true},
+    {"mpeg1", "MPEG-1 (とても古い機器向け)", "mpeg1video", "", 2, 31, 2, 31, {3, 5, 8},
+     "おすすめ: 2 - 8 (標準 5)。2 から 3 が高画質、8 を超えるとブロックノイズが目立ちます。", true},
+    {"vp8", "VP8", "libvpx", "", 4, 63, 4, 63, {6, 10, 18},
+     "おすすめ: 4 - 20 (標準 10)。数値が小さいほど高画質です。"},
+    {"mjpeg", "Motion JPEG (編集しやすい・大容量)", "mjpeg", "", 2, 31, 2, 31, {3, 5, 9},
+     "おすすめ: 2 - 9 (標準 5)。ファイルは大きめになります。", true},
+    {"prores", "Apple ProRes 422 (編集向け・超大容量)", "prores_ks", "", 1, 32, 1, 32, {5, 9, 13},
+     "おすすめ: 4 - 13 (標準 9)。編集用の形式のため、ファイルはとても大きくなります。", true},
+    {"wmv2", "Windows Media Video 8", "wmv2", "", 2, 31, 2, 31, {3, 5, 8},
+     "おすすめ: 2 - 8 (標準 5)。数値が小さいほど高画質です。", true},
+    {"flv1", "Sorenson Spark (FLV1)", "flv", "", 2, 31, 2, 31, {3, 5, 8},
+     "おすすめ: 2 - 8 (標準 5)。数値が小さいほど高画質です。", true},
+    // For GIF the value picks the frame rate and width (see gifFilter()).
+    {"gif", "GIF アニメーション", "gif", "", 1, 10, 1, 10, {2, 4, 7},
+     "1 - 10。数値が小さいほど、なめらかで大きい画像になります (1: 22fps・最大幅 800px、4: 16fps・560px)。", true},
 };
+
+struct FormatInfo {
+    const char *id;
+    const char *label;
+    const char *extension;
+    // Comma-separated codec ids; the first usable one is the fallback.
+    const char *codecs;
+    // Comma-separated audio encoders in order of preference; empty = no audio.
+    const char *audioEncoders;
+    // Share of the size budget left after container overhead.
+    double safetyFactor;
+};
+
+constexpr FormatInfo formatTable[] = {
+    {"mp4", "MP4 (おすすめ)", "mp4", "h264,hevc,av1,vp9,mpeg4,mpeg2", "aac", 0.97},
+    {"mkv", "MKV", "mkv", "h264,hevc,av1,vp9,vp8,mpeg4,mpeg2,mpeg1,mjpeg,prores", "aac", 0.97},
+    {"mov", "MOV (QuickTime)", "mov", "h264,hevc,prores,mjpeg,mpeg4", "aac", 0.97},
+    {"webm", "WebM", "webm", "vp9,av1,vp8", "libopus,libvorbis", 0.96},
+    {"avi", "AVI", "avi", "mpeg4,mpeg2,mpeg1,mjpeg,h264", "libmp3lame,ac3", 0.95},
+    {"mpg", "MPEG (.mpg)", "mpg", "mpeg2,mpeg1", "mp2", 0.93},
+    {"ts", "MPEG-TS (.ts)", "ts", "h264,hevc,mpeg2", "aac", 0.90},
+    {"wmv", "WMV", "wmv", "wmv2", "wmav2", 0.83},
+    {"flv", "FLV", "flv", "h264,flv1", "aac", 0.96},
+    {"gif", "GIF (音声なし)", "gif", "gif", "", 0.97},
+};
+
+const FormatInfo *findFormat(const QString &id)
+{
+    for (const FormatInfo &info : formatTable) {
+        if (id == QLatin1String(info.id)) {
+            return &info;
+        }
+    }
+    return nullptr;
+}
+
+QStringList splitList(const char *list)
+{
+    return QString::fromLatin1(list).split(QLatin1Char(','), Qt::SkipEmptyParts);
+}
+
+// MP2 only accepts certain bitrates for stereo, and AC-3 sounds poor when low.
+int audioBitrateFor(const QString &encoder, int requestedKbps)
+{
+    if (encoder == QStringLiteral("mp2")) {
+        for (const int kbps : {64, 96, 112, 128, 160, 192, 224, 256, 320}) {
+            if (kbps >= requestedKbps) {
+                return kbps;
+            }
+        }
+    }
+    if (encoder == QStringLiteral("ac3")) {
+        return std::max(requestedKbps, 96);
+    }
+    return requestedKbps;
+}
+
+QString gifFilter(int level)
+{
+    return QStringLiteral("fps=%1,scale=w='min(%2,iw)':h=-2:flags=lanczos,"
+                          "split[a][b];[a]palettegen=stats_mode=diff[p];"
+                          "[b][p]paletteuse=dither=bayer:bayer_scale=3")
+        .arg(24 - 2 * level)
+        .arg(880 - 80 * level);
+}
+
+// MPEG-1 / MPEG-2 only allow a fixed set of frame rates. Returns the value for
+// -r, or an empty string when the source already uses an allowed rate.
+QString mpegFrameRate(double sourceFps)
+{
+    struct Rate { double fps; const char *text; };
+    static constexpr Rate rates[] = {
+        {24000.0 / 1001.0, "24000/1001"}, {24.0, "24"}, {25.0, "25"},
+        {30000.0 / 1001.0, "30000/1001"}, {30.0, "30"}, {50.0, "50"},
+        {60000.0 / 1001.0, "60000/1001"}, {60.0, "60"},
+    };
+    if (sourceFps <= 0.0) {
+        return QStringLiteral("30000/1001");
+    }
+    const Rate *nearest = &rates[0];
+    for (const Rate &rate : rates) {
+        if (std::abs(rate.fps - sourceFps) < std::abs(nearest->fps - sourceFps)) {
+            nearest = &rate;
+        }
+    }
+    return std::abs(nearest->fps - sourceFps) < 0.005 ? QString()
+                                                      : QString::fromLatin1(nearest->text);
+}
 
 const CodecInfo *findCodec(const QString &id)
 {
@@ -252,6 +358,16 @@ AppController::AppController(QObject *parent)
                                   QStringLiteral("h264")).toString();
     if (findCodec(m_videoCodec) == nullptr) {
         m_videoCodec = QStringLiteral("h264");
+    }
+    m_outputFormat = settings.value(QStringLiteral("encoding/outputFormat"),
+                                    QStringLiteral("mp4")).toString();
+    const FormatInfo *format = findFormat(m_outputFormat);
+    if (format == nullptr) {
+        format = &formatTable[0];
+        m_outputFormat = QString::fromLatin1(format->id);
+    }
+    if (!splitList(format->codecs).contains(m_videoCodec)) {
+        m_videoCodec = splitList(format->codecs).first();
     }
     m_rateMode = settings.value(QStringLiteral("encoding/rateMode"),
                                 QStringLiteral("size")).toString();
@@ -865,9 +981,98 @@ void AppController::setVideoCodec(const QString &codec)
         return;
     }
     m_videoCodec = codec;
+    // Quality scales differ between codecs, so a custom value does not carry over.
+    m_customCrf = presetCrf(codec, QStringLiteral("standard"));
     QSettings settings;
+    settings.setValue(QStringLiteral("encoding/customCrf"), m_customCrf);
     settings.setValue(QStringLiteral("encoding/videoCodec"), codec);
     emit encodingSettingsChanged();
+}
+
+QString AppController::outputFormat() const
+{
+    return m_outputFormat;
+}
+
+void AppController::setOutputFormat(const QString &format)
+{
+    const FormatInfo *info = findFormat(format);
+    if (info == nullptr || m_outputFormat == format) {
+        return;
+    }
+    m_outputFormat = format;
+    QSettings settings;
+    settings.setValue(QStringLiteral("encoding/outputFormat"), format);
+
+    const QStringList codecs = splitList(info->codecs);
+    if (!codecs.contains(m_videoCodec)) {
+        for (const QString &codec : codecs) {
+            if (codecUsable(codec)) {
+                setVideoCodec(codec);
+                break;
+            }
+        }
+    }
+    emit encodingSettingsChanged();
+}
+
+QString AppController::effectiveRateMode() const
+{
+    // GIF, ProRes and Motion JPEG cannot be steered towards a bitrate reliably.
+    return m_videoCodec == QStringLiteral("gif") || m_videoCodec == QStringLiteral("prores")
+            || m_videoCodec == QStringLiteral("mjpeg")
+        ? QStringLiteral("quality") : m_rateMode;
+}
+
+bool AppController::usesQualityScale(const QString &codec) const
+{
+    const CodecInfo *info = findCodec(codec);
+    return info != nullptr && info->qscale;
+}
+
+bool AppController::codecUsable(const QString &codec)
+{
+    const CodecInfo *info = findCodec(codec);
+    return info != nullptr
+        && (ffmpegEncoderNames().contains(QLatin1String(info->cpuEncoder))
+            || !availableHardwareEncoders(codec).isEmpty());
+}
+
+QString AppController::audioEncoder()
+{
+    const FormatInfo *info = findFormat(m_outputFormat);
+    const QStringList candidates = splitList(info != nullptr ? info->audioEncoders : "aac");
+    for (const QString &candidate : candidates) {
+        if (ffmpegEncoderNames().contains(candidate)) {
+            return candidate;
+        }
+    }
+    return candidates.value(0);
+}
+
+QVariantList AppController::outputFormatChoices()
+{
+    locateTools();
+    const QStringList encoders = ffmpegEncoderNames();
+    QVariantList choices;
+    for (const FormatInfo &info : formatTable) {
+        const QStringList codecs = splitList(info.codecs);
+        const QStringList audio = splitList(info.audioEncoders);
+        const bool videoUsable = std::any_of(codecs.begin(), codecs.end(),
+                                             [this](const QString &codec) { return codecUsable(codec); });
+        const bool audioUsable = audio.isEmpty()
+            || std::any_of(audio.begin(), audio.end(),
+                           [&encoders](const QString &name) { return encoders.contains(name); });
+        if (videoUsable && audioUsable) {
+            choices.append(QVariantMap{{QStringLiteral("value"), QLatin1String(info.id)},
+                                       {QStringLiteral("text"), QString::fromUtf8(info.label)}});
+        }
+    }
+    if (choices.isEmpty()) {
+        choices.append(QVariantMap{{QStringLiteral("value"), QStringLiteral("mp4")},
+                                   {QStringLiteral("text"), QString::fromUtf8(formatTable[0].label)}});
+    }
+    return choices;
 }
 
 void AppController::setRateMode(const QString &mode)
@@ -959,21 +1164,23 @@ int AppController::effectiveCrf() const
 QVariantList AppController::videoCodecChoices()
 {
     locateTools();
-    const QStringList encoders = ffmpegEncoderNames();
+    const FormatInfo *format = findFormat(m_outputFormat);
+    if (format == nullptr) {
+        format = &formatTable[0];
+    }
     QVariantList choices;
-    for (const CodecInfo &info : codecTable) {
-        bool usable = encoders.contains(QLatin1String(info.cpuEncoder));
-        if (!usable) {
-            usable = !availableHardwareEncoders(QLatin1String(info.id)).isEmpty();
-        }
-        if (usable) {
-            choices.append(QVariantMap{{QStringLiteral("value"), QLatin1String(info.id)},
-                                       {QStringLiteral("text"), QString::fromUtf8(info.label)}});
+    const QStringList codecs = splitList(format->codecs);
+    for (const QString &codec : codecs) {
+        const CodecInfo *info = findCodec(codec);
+        if (info != nullptr && codecUsable(codec)) {
+            choices.append(QVariantMap{{QStringLiteral("value"), codec},
+                                       {QStringLiteral("text"), QString::fromUtf8(info->label)}});
         }
     }
     if (choices.isEmpty()) {
-        choices.append(QVariantMap{{QStringLiteral("value"), QStringLiteral("h264")},
-                                   {QStringLiteral("text"), QString::fromUtf8(codecTable[0].label)}});
+        const CodecInfo *info = findCodec(codecs.first());
+        choices.append(QVariantMap{{QStringLiteral("value"), codecs.first()},
+                                   {QStringLiteral("text"), QString::fromUtf8(info->label)}});
     }
     return choices;
 }
@@ -1347,7 +1554,7 @@ void AppController::encode(int targetSizeMiB,
              QStringLiteral("出力できる動画トラックを取得できませんでした。"));
         return;
     }
-    if (m_rateMode == QStringLiteral("size") && targetSizeMiB <= 0) {
+    if (effectiveRateMode() == QStringLiteral("size") && targetSizeMiB <= 0) {
         fail(QStringLiteral("構文エラー"), QStringLiteral("目標ファイルサイズには 1 以上の整数を入力してください。"));
         return;
     }
@@ -1712,7 +1919,7 @@ void AppController::probeMediaTracks()
         m_ffprobePath,
         {QStringLiteral("-v"), QStringLiteral("error"),
          QStringLiteral("-show_entries"),
-         QStringLiteral("stream=index,codec_type,codec_name,width,height,channels,channel_layout,duration:stream_tags=title,language:format=duration"),
+         QStringLiteral("stream=index,codec_type,codec_name,width,height,avg_frame_rate,channels,channel_layout,duration:stream_tags=title,language:format=duration"),
          QStringLiteral("-of"), QStringLiteral("json"),
          m_selectedFilePath});
 
@@ -1771,6 +1978,11 @@ void AppController::parseMediaTracks(const QByteArray &json)
             track.codec = stream.value(QStringLiteral("codec_name")).toString();
             track.width = stream.value(QStringLiteral("width")).toInt();
             track.height = stream.value(QStringLiteral("height")).toInt();
+            const QStringList rate = stream.value(QStringLiteral("avg_frame_rate"))
+                                         .toString().split(QLatin1Char('/'));
+            if (rate.size() == 2 && rate.at(1).toDouble() > 0.0) {
+                track.frameRate = rate.at(0).toDouble() / rate.at(1).toDouble();
+            }
             track.title = tags.value(QStringLiteral("title")).toString();
             track.language = tags.value(QStringLiteral("language")).toString();
             m_videoTracks.append(track);
@@ -1982,20 +2194,23 @@ void AppController::startEncoding(int targetSizeMiB,
                                   qint64 durationMs,
                                   bool preferHardwareEncoder)
 {
-    const bool sizeMode = m_rateMode == QStringLiteral("size");
+    const QString mode = effectiveRateMode();
+    const bool sizeMode = mode == QStringLiteral("size");
+    const FormatInfo *format = findFormat(m_outputFormat);
     const double durationSeconds = static_cast<double>(durationMs) / 1000.0;
     const double targetBits = static_cast<double>(targetSizeMiB) * 1'000'000.0 * 8.0;
     const int totalBitrateKbps = static_cast<int>(std::floor(
-        targetBits * containerSafetyFactor / durationSeconds / 1000.0));
-    const int outputAudioBitrateKbps = selectedAudioTrackIndices().isEmpty()
+        targetBits * (format != nullptr ? format->safetyFactor : 0.97) / durationSeconds / 1000.0));
+    const QString audio = audioEncoder();
+    const int outputAudioBitrateKbps = selectedAudioTrackIndices().isEmpty() || audio.isEmpty()
         ? 0
-        : m_audioBitrateKbps;
+        : audioBitrateFor(audio, m_audioBitrateKbps);
     // Video gets whatever the size budget leaves after audio, so a higher
     // audio bitrate is paid for out of the video bitrate.
     int videoBitrateKbps = totalBitrateKbps - outputAudioBitrateKbps;
-    if (m_rateMode == QStringLiteral("bitrate")) {
+    if (mode == QStringLiteral("bitrate")) {
         videoBitrateKbps = m_customVideoBitrateKbps;
-    } else if (m_rateMode == QStringLiteral("quality")) {
+    } else if (mode == QStringLiteral("quality")) {
         videoBitrateKbps = 0;
     }
 
@@ -2078,7 +2293,7 @@ void AppController::prepareEncodingAttempts(int videoBitrateKbps)
 {
     auto videoEncoderArguments = [this](const QString &encoder, int videoBitrateKbps) {
         QStringList args;
-        const QString mode = m_rateMode;
+        const QString mode = effectiveRateMode();
         const int crf = effectiveCrf();
         // Quality-first presets also use a slower, more thorough encoder
         // setting; speed-first ones a faster setting. Other modes stay medium.
@@ -2102,16 +2317,31 @@ void AppController::prepareEncodingAttempts(int videoBitrateKbps)
                  << QStringLiteral("-row-mt") << QStringLiteral("1");
         }
 
-        const bool software = encoder.startsWith(QStringLiteral("lib"))
-            || encoder == QStringLiteral("mpeg4");
+        const CodecInfo *codec = findCodec(m_videoCodec);
+        const bool qscale = codec != nullptr && codec->qscale;
+        const bool software = encoder.startsWith(QStringLiteral("lib")) || qscale;
+        const bool mpeg12 = encoder == QStringLiteral("mpeg1video")
+            || encoder == QStringLiteral("mpeg2video");
+        if (encoder == QStringLiteral("prores_ks")) {
+            args << QStringLiteral("-profile:v") << QStringLiteral("2");
+        } else if (mpeg12) {
+            args << QStringLiteral("-bf") << QStringLiteral("2");
+        }
+        // GIF quality is applied by the filter graph instead.
+        if (encoder == QStringLiteral("gif")) {
+            return args;
+        }
         if (mode == QStringLiteral("quality")) {
-            if (encoder == QStringLiteral("mpeg4")) {
+            if (qscale) {
                 args << QStringLiteral("-q:v") << QString::number(crf);
             } else if (software) {
                 args << QStringLiteral("-crf") << QString::number(crf);
                 if (encoder == QStringLiteral("libvpx-vp9")) {
                     // VP9 only treats -crf as constant quality with a zero bitrate.
                     args << QStringLiteral("-b:v") << QStringLiteral("0");
+                } else if (encoder == QStringLiteral("libvpx")) {
+                    // VP8 uses the bitrate as a ceiling for constant quality.
+                    args << QStringLiteral("-b:v") << QStringLiteral("50M");
                 }
             } else if (encoder.endsWith(QStringLiteral("_nvenc"))) {
                 args << QStringLiteral("-rc") << QStringLiteral("vbr")
@@ -2140,6 +2370,9 @@ void AppController::prepareEncodingAttempts(int videoBitrateKbps)
                 || !software) {
                 args << QStringLiteral("-maxrate") << QStringLiteral("%1k").arg(videoBitrateKbps + 5)
                      << QStringLiteral("-bufsize") << QStringLiteral("%1k").arg(videoBitrateKbps * 2);
+            } else if (mpeg12) {
+                args << QStringLiteral("-maxrate") << QStringLiteral("%1k").arg(videoBitrateKbps * 3 / 2)
+                     << QStringLiteral("-bufsize") << QStringLiteral("%1k").arg(videoBitrateKbps * 2);
             }
         }
         return args;
@@ -2153,7 +2386,9 @@ void AppController::prepareEncodingAttempts(int videoBitrateKbps)
         arguments << QStringLiteral("-map")
                   << QStringLiteral("0:v:%1").arg(cacheInput ? 0 : m_selectedVideoTrack);
 
-        const QList<int> audioTracks = selectedAudioTrackIndices();
+        const QString audio = audioEncoder();
+        const QList<int> audioTracks = audio.isEmpty() ? QList<int>{}
+                                                       : selectedAudioTrackIndices();
         if (audioTracks.size() == 1) {
             const int sourceAudioIndex = cacheInput ? 0 : audioTracks.first();
             const double gainDb = m_audioTracks.at(audioTracks.first()).gainDb;
@@ -2169,19 +2404,47 @@ void AppController::prepareEncodingAttempts(int videoBitrateKbps)
 
         arguments << QStringLiteral("-c:v") << encoder;
         arguments << videoEncoderArguments(encoder, videoBitrateKbps);
-        arguments << QStringLiteral("-pix_fmt") << QStringLiteral("yuv420p");
-        if (m_videoCodec == QStringLiteral("hevc")) {
+        if (encoder == QStringLiteral("gif")) {
+            arguments << QStringLiteral("-vf") << gifFilter(effectiveCrf())
+                      << QStringLiteral("-loop") << QStringLiteral("0");
+        } else {
+            const char *pixelFormat = encoder == QStringLiteral("prores_ks") ? "yuv422p10le"
+                : encoder == QStringLiteral("mjpeg") ? "yuvj420p"
+                : "yuv420p";
+            arguments << QStringLiteral("-pix_fmt") << QLatin1String(pixelFormat);
+        }
+        if (encoder == QStringLiteral("mpeg1video") || encoder == QStringLiteral("mpeg2video")) {
+            const QString rate = mpegFrameRate(
+                m_videoTracks.value(m_selectedVideoTrack).frameRate);
+            if (!rate.isEmpty()) {
+                arguments << QStringLiteral("-r") << rate;
+            }
+        }
+        const bool quickTime = m_outputFormat == QStringLiteral("mp4")
+            || m_outputFormat == QStringLiteral("mov");
+        if (m_videoCodec == QStringLiteral("hevc") && quickTime) {
             // Lets QuickTime and Apple devices play H.265 in an MP4.
             arguments << QStringLiteral("-tag:v") << QStringLiteral("hvc1");
         }
         if (!audioTracks.isEmpty()) {
-            arguments << QStringLiteral("-c:a") << QStringLiteral("aac")
-                      << QStringLiteral("-b:a") << QStringLiteral("%1k").arg(m_audioBitrateKbps);
+            arguments << QStringLiteral("-c:a") << audio
+                      << QStringLiteral("-b:a")
+                      << QStringLiteral("%1k").arg(audioBitrateFor(audio, m_audioBitrateKbps));
+            // These codecs are limited in channel count and sample rate.
+            if (audio == QStringLiteral("libmp3lame") || audio == QStringLiteral("mp2")
+                || audio == QStringLiteral("wmav2")) {
+                arguments << QStringLiteral("-ac") << QStringLiteral("2")
+                          << QStringLiteral("-ar") << QStringLiteral("48000");
+            } else if (audio == QStringLiteral("ac3") || audio == QStringLiteral("libopus")) {
+                arguments << QStringLiteral("-ar") << QStringLiteral("48000");
+            }
         } else {
             arguments << QStringLiteral("-an");
         }
-        arguments << QStringLiteral("-movflags") << QStringLiteral("+faststart")
-                  << QStringLiteral("-progress") << QStringLiteral("pipe:1")
+        if (quickTime) {
+            arguments << QStringLiteral("-movflags") << QStringLiteral("+faststart");
+        }
+        arguments << QStringLiteral("-progress") << QStringLiteral("pipe:1")
                   << QStringLiteral("-nostats")
                   << m_latestOutputPath;
         return arguments;
@@ -2426,11 +2689,11 @@ void AppController::fail(const QString &title, const QString &message)
 QString AppController::outputTag(int targetSizeMiB) const
 {
     QString tag;
-    if (m_rateMode == QStringLiteral("quality")) {
+    if (effectiveRateMode() == QStringLiteral("quality")) {
         tag = QStringLiteral("%1%2")
-                  .arg(m_videoCodec == QStringLiteral("mpeg4") ? "qv" : "crf")
+                  .arg(usesQualityScale(m_videoCodec) ? "qv" : "crf")
                   .arg(effectiveCrf());
-    } else if (m_rateMode == QStringLiteral("bitrate")) {
+    } else if (effectiveRateMode() == QStringLiteral("bitrate")) {
         tag = QStringLiteral("%1k").arg(m_customVideoBitrateKbps);
     } else {
         tag = QStringLiteral("%1M").arg(targetSizeMiB);
@@ -2454,7 +2717,10 @@ QString AppController::buildOutputPath(int targetSizeMiB, qint64 startMs, qint64
         };
         suffix += QStringLiteral("_%1-%2").arg(compactTime(startMs), compactTime(endMs));
     }
-    return QDir(input.absolutePath()).filePath(input.completeBaseName() + suffix + QStringLiteral(".mp4"));
+    const FormatInfo *format = findFormat(m_outputFormat);
+    const QString extension = QLatin1String(format != nullptr ? format->extension : "mp4");
+    return QDir(input.absolutePath())
+        .filePath(input.completeBaseName() + suffix + QLatin1Char('.') + extension);
 }
 
 QString AppController::formatTime(qint64 milliseconds)
